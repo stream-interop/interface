@@ -34,6 +34,16 @@ interface ResourceStream extends Stream
      *     - Implementations SHOULD NOT allow `$resource` to be publicly settable,
      *       either as a property or via property hook or method.
      *
+     * - Notes:
+     *
+     *     - **A closed resource is no longer of type `(stream)`.** Consumers
+     *       might expect `$resource` to stay a `resource of type (stream)`
+     *       for the life of the [_ResourceStream_][]. However, once the
+     *       resource is closed, whether by [_ClosableStream_][] or by a
+     *       consumer calling [`fclose()`][] on it, [`get_resource_type()`][]
+     *       reports `Unknown`. So after closing, `$resource` holds a closed
+     *       resource, and `isOpen()` tells the two apart.
+     *
      * @var resource
      */
     public mixed $resource { get; }

@@ -48,6 +48,30 @@ interface ReadableStream extends Stream
      *
      *     - Implementations MUST throw a [_StreamThrowable_][] on failure.
      *
+     * - Notes:
+     *
+     *     - **The `int<1,max>` type is not enforced at runtime.** Implementors
+     *       might expect the type to keep zero and negative lengths out.
+     *       However, the native type is `int`, so a caller without static
+     *       analysis can pass any integer, and [`fread()`][] rejects a length
+     *       below `1` with a _ValueError_, which is not a
+     *       [_StreamThrowable_][]. An implementation can check the length
+     *       itself and throw a [_StreamThrowable_][]; declaring
+     *       `@param int $length` on the implementing method keeps PHPStan
+     *       from reporting that check as dead code.
+     *
+     *     - **A huge `$length` can exhaust memory.** Consumers might expect
+     *       `read(PHP_INT_MAX)` to return whatever remains. However,
+     *       [`fread()`][] allocates `$length` bytes before reading, so a huge
+     *       length is a fatal error, which `catch` cannot intercept. On a
+     *       seekable resource, [`stream_get_contents()`][] with a length of
+     *       32 KB or more returns up to that many bytes without that
+     *       allocation; on a blocking pipe or socket it waits until that many
+     *       bytes arrive, the resource reaches end-of-file, or a read times
+     *       out. There, an implementation can make a single [`fread()`][] of a
+     *       bounded length, which on a socket, or on a pipe from `popen()` or
+     *       `proc_open()`, returns as soon as some bytes are available.
+     *
      * @param int<1,max> $length
      * @throws StreamThrowable on failure.
      */

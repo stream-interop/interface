@@ -36,6 +36,10 @@ Notes:
 
 - **Reflection does not invalidate advertisements of readonly or immutable implementations.** The ability of a consumer to use Reflection to mutate an implementation advertised as readonly or immutable does not constitute a failure to comply with Stream-Interop.
 
+- **`(array)` casts and similar means of introspection likewise do not invalidate such advertisements.** An `(array)` cast exposes private and protected properties, including an encapsulated resource, which a consumer can then write to, seek, or close; doing that to an implementation advertised as readonly or immutable does not constitute a failure to comply with Stream-Interop.
+
+- **"Advertised as readonly or immutable" means implementing [_ReadonlyStream_][] or [_ImmutableStream_][].** An implementation does not take on the deeply readonly or immutable requirements by being a PHP `readonly` class, or by describing itself as readonly in its documentation.
+
 - **Reference implementations** are available at <https://github.com/stream-interop/impl>.
 
 ## Q & A
@@ -56,9 +60,11 @@ Please see [README-RESEARCH.md][] for more information.
 
 ### What about filters?
 
-[Stream filters](https://www.php.net/manual/en/function.stream-filter-register.php) are a powerful aspect of stream resources. However, as they operate on resources directly, creating interfaces for them is out-of-scope for Stream-Interop. Further, none of the projects included in the Stream-Interop research implemented filters, making it difficult to rationalize adding filter interfaces.
+[Stream filters](https://www.php.net/manual/en/function.stream-filter-register.php) are a powerful aspect of stream resources. However, as they operate on resources directly, creating interfaces for them is out-of-scope for Stream-Interop. Further, of the projects included in the Stream-Interop research, only hoa/stream offered stream filters, as a wrapper around PHP's own, making it difficult to rationalize adding filter interfaces.
 
 Even so, consumers are free to register filters on the resources they inject into a [_Stream_][]. In addition, implementors are free to create filter mechanisms that intercept the input going into a [_WritableStream_][] (e.g. via its `write()` method) or the output coming from a [_ReadableStream_][] (e.g. via its `read()` method).
+
+A stateful read filter makes repeated idempotent reads differ; see [_StringableStream_][].
 
 ### Why is there no _Factory_ interface?
 

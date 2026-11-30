@@ -19,10 +19,26 @@ namespace StreamInterop\Interface;
  *       seekable: bool,
  *       uri?: string,
  *       mediatype?: string,
- *       base64?: bool
+ *       base64?: bool,
+ *       crypto?: array{
+ *           protocol: string,
+ *           cipher_name: string,
+ *           cipher_bits: int,
+ *           cipher_version: string,
+ *           alpn_protocol?: string
+ *       }
  *   }
  *   ```
  *     - An `array` of stream metadata, as if by [`stream_get_meta_data()`][].
+ *
+ *     - **Some required keys can be missing.** Consumers might expect every
+ *       key the type requires to be present. However, PHP omits `timed_out`,
+ *       `blocked`, and `eof` for `php://temp` and `data:` resources,
+ *       `wrapper_type` for pipes and sockets, and `wrapper_data` for most
+ *       streams, so reading one of them can warn "Undefined array key". A
+ *       consumer can read those keys with `??` and a default; PHPStan then
+ *       reports the guard as unneeded, since the type marks the keys as
+ *       required.
  *
  * - ```
  *   stat_array: array{
@@ -57,7 +73,14 @@ namespace StreamInterop\Interface;
  *     seekable: bool,
  *     uri?: string,
  *     mediatype?: string,
- *     base64?: bool
+ *     base64?: bool,
+ *     crypto?: array{
+ *         protocol: string,
+ *         cipher_name: string,
+ *         cipher_bits: int,
+ *         cipher_version: string,
+ *         alpn_protocol?: string
+ *     }
  * }
  *
  * @see https://www.php.net/manual/en/function.stat.php

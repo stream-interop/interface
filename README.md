@@ -36,7 +36,7 @@ Stream-Interop defines separate interfaces for various affordances around stream
 
 - [_ReadonlyStream_][] is a marker interface that extends [_Stream_][] to indicate the implementation attempts to enforce readonly constraints on the encapsulated resource.
 
-- [_ImmutableStream_][] is a marker interface that extends [_ReadonlyStream_][] to indicate the implementation attempts to enforce immutability constraints on the encapsulated resource.
+- [_ImmutableStream_][] extends [_ReadonlyStream_][] and [_StringableStream_][] to indicate the implementation attempts to enforce immutability constraints on the encapsulated resource.
 
 - [_StreamThrowable_][] is a marker interface that extends [_Throwable_][] to indicate an [_Exception_][] is stream-related.
 
@@ -64,6 +64,21 @@ Stream-Interop defines separate interfaces for various affordances around stream
       [_ResourceStream_][] interface for details on making the encapsulated
       resource publicly accessible.
 
+    - **Cloning shares the encapsulated resource.** Consumers might expect
+      a cloned stream to be independent of the original. However, PHP
+      copies the property that holds the resource, so the original and the
+      clone share one resource, with one pointer and one open-or-closed
+      state; closing the clone also closes the original. An implementation
+      that needs independent clones can copy the resource in `__clone()`.
+
+    - **Serializing does not preserve the resource.** Consumers might
+      expect `unserialize(serialize($stream))` to give an equivalent
+      stream. However, PHP serializes a resource as the integer `0`, so
+      the unserialized stream has no resource at all. An implementation
+      can refuse serialization by throwing from `__serialize()` and
+      `__unserialize()`, or can serialize what it needs to reopen the
+      resource, such as a file name.
+
 #### _Stream_ Properties
 
 - ```php
@@ -81,6 +96,25 @@ Stream-Interop defines separate interfaces for various affordances around stream
 
         - Implementations MUST NOT allow `$metadata` to be publicly settable,
           either as a property or via property hook or method.
+
+    - Notes:
+
+        - **PHP judges a `mode` by its first character and any `+`.**
+          Implementations might treat a resource as readable when its `mode`
+          contains an `r`, and as writable when it contains a `w`. However,
+          `rw` opens a file read-only, and `wr` opens it write-only. So a
+          resource is readable when its `mode` starts with `r` or contains
+          `+`, and writable when it starts with `w`, `a`, `x`, or `c`, or
+          contains `+`.
+
+        - **The closed-stream empty array is not a `metadata_array`.**
+          Implementors might expect PHPStan to accept the `[]` that a closed
+          stream returns. However, `metadata_array` requires most of its
+          keys, so a hook declared `@var metadata_array` fails on
+          `return []`. An implementation can leave the hook's type to
+          `@inheritdoc`, so that PHPStan checks what the hook returns
+          against a plain `array`; reads of `$metadata` keep the
+          `metadata_array` type.
 
 #### _Stream_ Methods
 
@@ -128,6 +162,16 @@ encapsulated resource.
         - Implementations SHOULD NOT allow `$resource` to be publicly settable,
           either as a property or via property hook or method.
 
+    - Notes:
+
+        - **A closed resource is no longer of type `(stream)`.** Consumers
+          might expect `$resource` to stay a `resource of type (stream)`
+          for the life of the [_ResourceStream_][]. However, once the
+          resource is closed, whether by [_ClosableStream_][] or by a
+          consumer calling [`fclose()`][] on it, [`get_resource_type()`][]
+          reports `Unknown`. So after closing, `$resource` holds a closed
+          resource, and `isOpen()` tells the two apart.
+
 ### _ClosableStream_
 
 [_ClosableStream_][] extends [_Stream_][] to afford closing the stream.
@@ -155,6 +199,20 @@ encapsulated resource.
 
         - Implementations MUST throw a [_StreamThrowable_][] on failure.
 
+        - Implementations SHOULD NOT throw when the encapsulated resource is
+          already closed.
+
+    - Notes:
+
+        - **A repeated `close()` can still throw.** Consumers might expect
+          closing an already-closed stream to do nothing, as the directive
+          advises and most projects in the Stream-Interop research do.
+          However, [`fclose()`][] on a closed resource throws a _TypeError_,
+          so some implementations treat a repeated `close()` as a failure
+          and throw a [_StreamThrowable_][]. A consumer that may close a
+          stream twice can check `isClosed()` first, and so can an
+          implementation before it calls [`fclose()`][].
+
 ### _SizableStream_
 
 [_SizableStream_][] extends [_Stream_][] to afford getting the full length of
@@ -178,6 +236,17 @@ the stream in bytes.
   ```
     - Returns the length of the encapsulated resource in bytes as if by the
     [`fstat()`][] value for `size`, or `null` if indeterminate or on error.
+
+    - Notes:
+
+        - **A pipe or socket has no length.** Consumers might expect
+          `getSize()` to report how many bytes a stream holds. However,
+          [`fstat()`][] reports a pipe or socket as something other than a
+          regular file, and its `size` there is `0`, or on some platforms
+          the number of bytes buffered so far (e.g., `5` for a [`popen()`][]
+          pipe that has received `hello`, then `0` once that has been read).
+          An implementation can return `null` for such a resource, since
+          its size is indeterminate.
 
 ### _ReadableStream_
 
@@ -225,6 +294,30 @@ from the stream.
 
         - Implementations MUST throw a [_StreamThrowable_][] on failure.
 
+    - Notes:
+
+        - **The `int<1,max>` type is not enforced at runtime.** Implementors
+          might expect the type to keep zero and negative lengths out.
+          However, the native type is `int`, so a caller without static
+          analysis can pass any integer, and [`fread()`][] rejects a length
+          below `1` with a _ValueError_, which is not a
+          [_StreamThrowable_][]. An implementation can check the length
+          itself and throw a [_StreamThrowable_][]; declaring
+          `@param int $length` on the implementing method keeps PHPStan
+          from reporting that check as dead code.
+
+        - **A huge `$length` can exhaust memory.** Consumers might expect
+          `read(PHP_INT_MAX)` to return whatever remains. However,
+          [`fread()`][] allocates `$length` bytes before reading, so a huge
+          length is a fatal error, which `catch` cannot intercept. On a
+          seekable resource, [`stream_get_contents()`][] with a length of
+          32 KB or more returns up to that many bytes without that
+          allocation; on a blocking pipe or socket it waits until that many
+          bytes arrive, the resource reaches end-of-file, or a read times
+          out. There, an implementation can make a single [`fread()`][] of a
+          bounded length, which on a socket, or on a pipe from `popen()` or
+          `proc_open()`, returns as soon as some bytes are available.
+
 - ```php
   public function getContents() : string;
   ```
@@ -270,6 +363,28 @@ position back and forth.
 
         - Implementations MUST throw a [_StreamThrowable_][] on failure.
 
+    - Notes:
+
+        - **The `SEEK_CUR|SEEK_SET|SEEK_END` type is not enforced at
+          runtime.** Implementors might expect the type to keep other
+          `$whence` values out. However, the native type is `int`, so a
+          caller without static analysis can pass any integer, and
+          [`fseek()`][] does not always reject it; for example, on macOS
+          a plain file accepts a `$whence` of `3` or `4` and moves the
+          pointer, while `php://memory` refuses both. An implementation can
+          check `$whence` itself and throw a [_StreamThrowable_][];
+          declaring `@param int $whence` on the implementing method keeps
+          PHPStan from reporting that check as dead code.
+
+        - **A failed seek can move the pointer.** Consumers might expect a
+          failed seek to leave the pointer where it was. However, on some
+          streams a failed [`fseek()`][] leaves the pointer elsewhere; for
+          example, after `fseek($resource, -100, SEEK_END)` fails on a
+          5-byte `php://memory` resource, [`ftell()`][] returns `false`, and
+          the next read starts from the beginning. An implementation can
+          note the position and the end-of-file state before seeking, and
+          restore them when the seek fails.
+
 - ```php
   public function tell() : int;
   ```
@@ -302,6 +417,24 @@ the encapsulated resource.
     - **These methods are idempotent.** Repeated sequential calls to an
       unchanged resource will return the exact same result, without exposing
       side effects (such as the pointer position being changed).
+
+    - **A stateful read filter changes the resource on each read.**
+      Consumers might expect repeated idempotent reads to return the same
+      result whatever filters the resource carries. However, a filter
+      appended for reading stays attached and keeps its state when the
+      pointer moves, so a stateful filter leaves the resource changed after
+      each read. For example, with `zlib.deflate` appended as a read
+      filter, a first `__toString()` returns the compressed contents, and a
+      second returns an empty string.
+
+    - **Repositioning the pointer clears the end-of-file state.**
+      Implementors might expect that seeking back to the initial location
+      undoes an idempotent read. However, [`fseek()`][] clears the
+      end-of-file indicator even when seeking to the current position, so
+      a stream that was at end-of-file would no longer report it. An
+      implementation can restore the state by reading one byte after the
+      final seek when the stream was at end-of-file beforehand, and seeking
+      back again if that read returns a byte.
 
 #### _StringableStream_ Methods
 
@@ -340,6 +473,19 @@ the encapsulated resource.
 
         - Implementations MUST throw a [_StreamThrowable_][] on failure.
 
+    - Notes:
+
+        - **The `?int<0,max>` type is not enforced at runtime.**
+          Implementors might expect the type to keep negative lengths out.
+          However, the native type is `?int`, so a caller without static
+          analysis can pass a negative length; [`stream_get_contents()`][]
+          reads `-1` as all remaining bytes, and rejects a lower length with
+          a _ValueError_, which is not a [_StreamThrowable_][]. An
+          implementation can check the length itself and throw a
+          [_StreamThrowable_][]; declaring `@param ?int $length` on the
+          implementing method keeps PHPStan from reporting that check as
+          dead code.
+
 ### _WritableStream_
 
 [_WritableStream_][] extends [_Stream_][] to afford writing to the stream at
@@ -353,6 +499,16 @@ the current pointer position.
 
     - Implementations MAY write to the encapsulated resource internally
       without affording [_WritableStream_][].
+
+- Notes:
+
+    - **Append mode ignores the pointer.** Consumers might expect
+      `write()` to write at the current pointer position. However, PHP
+      writes to a resource opened in `a` or `a+` mode at the end, wherever
+      the pointer is, and [`ftell()`][] can then report a position other
+      than where the write happened; for example, after `fseek(0)` and
+      `fwrite('X')` on a 5-byte `a+` file, the file ends in `X`, yet
+      `ftell()` reports `1`.
 
 #### _WritableStream_ Methods
 
@@ -403,20 +559,59 @@ the encapsulated resource.
       on scalar and array properties can be implemented relatively easily,
       readonly on a resource property is more difficult. The encapsulated
       resource, including both its content and its pointer, must be
-      inaccessible from outside the [_ReadonlyStream_][] to ensure it cannot
-      be modified from outside the [_ReadonlyStream_][].
+      inaccessible from outside the [_ReadonlyStream_][] (e.g., through a
+      resource passed to its constructor) to ensure it cannot be modified
+      from outside the [_ReadonlyStream_][]. Its own methods, such as those
+      of [_ReadableStream_][] and [_SeekableStream_][], can still move the
+      pointer.
 
     - **[_ReadonlyStream_][] implementations may be memory-intensive.** This
       is because they usually have to be initialized with a copy of the
       original resource, typically a file resource, thereby reading all of
       it into a `php://memory` resource.
 
+    - **The implementation chooses how to make a copy.** Implementors
+      might expect [_ReadonlyStream_][] to specify where and how to copy a
+      caller's resource. However, the directives govern only the
+      encapsulated resource, which is the copy, so those choices are the
+      implementation's. A constructor or a static factory method of the
+      class can make the copy. The copy can hold all of a seekable
+      resource, with the caller's pointer restored afterward, or the rest
+      of the resource from its pointer onward, with the caller's pointer
+      left at the end.
+
+    - **`php://temp` can move a copy to disk.** Implementors might reach
+      for `php://temp` to save memory. However, once its content reaches
+      a limit (2 MB by default), `php://temp` moves the content into a
+      file in the system temporary directory, where code outside the
+      [_ReadonlyStream_][] could modify it. `php://memory` never moves its
+      content to disk.
+
     - **`php://input` is natively readonly.** It does not need to be copied
       to a `php://memory` resource, and does not need to be initialized.
 
+    - **A large request body may be kept on disk.** Implementors might
+      expect `php://input` to be as far out of reach as a `php://memory`
+      copy. However, PHP may keep a large request body in a
+      temporary file; under the built-in web server, a 300 KB body was
+      kept in the system temporary directory, and writing to that file
+      changed what `php://input` returned. An implementation that needs
+      the stronger guarantee can copy `php://input` into `php://memory`.
+
+    - **`php://input` can seek only within what PHP has read.** Implementors
+      might expect to seek anywhere in the request body. However, for a
+      `PUT`, `PATCH`, or other non-`POST` request, or a `POST` with
+      `enable_post_data_reading` off, PHP reads the body only as the script
+      reads `php://input`, and [`fseek()`][] reaches only the part PHP has
+      read so far; for example, under CGI and the built-in web server,
+      `fseek($resource, -5, SEEK_END)` failed on a freshly opened
+      `php://input` for a `PUT` request. Once the whole body has been read,
+      seeking reaches all of it, so an implementation can read the whole
+      body before its first seek.
+
 ### _ImmutableStream_
 
-[_ImmutableStream_][] is a marker interface that extends [_ReadonlyStream_][]
+[_ImmutableStream_][] extends [_ReadonlyStream_][] and [_StringableStream_][]
 to indicate the implementation attempts to enforce immutability constraints
 on the encapsulated resource.
 
@@ -447,6 +642,30 @@ on the encapsulated resource.
       [_StringableStream_][] and [_SizableStream_][] as compatible
       interfaces.
 
+    - **The `$metadata` can be captured once.** Implementors might expect
+      to fetch `$metadata` anew on each access, as the [_Stream_][]
+      directive describes. However, nothing about an immutable resource
+      changes, as long as its idempotent reads also restore the
+      end-of-file state (see [_StringableStream_][]), so metadata captured
+      at construction remains the most-recent metadata. This matters for a
+      `readonly` class, since PHP does not allow hooks on readonly
+      properties; such an implementation can capture `$metadata` into a
+      readonly property instead.
+
+    - **Reporting `eof` and `unread_bytes` does not expose the pointer.**
+      Implementors might expect those keys of `$metadata` to expose the
+      state of the pointer, since both reflect it. However, like the rest
+      of the metadata, they keep the values they had at construction
+      (`false` and `0` for a `php://memory` copy or for `php://input`), so
+      a consumer sees no movement of the pointer.
+
+    - **Closing on destruct breaks clones.** Implementors might close the
+      encapsulated resource in `__destruct()`, since closing before then is
+      not allowed. However, a clone shares the resource, so destroying one
+      clone would close the resource of every other. PHP frees the
+      resource once the last stream holding it is gone, so an
+      [_ImmutableStream_][] need not close it at all.
+
 ### _StreamThrowable_
 
 [_StreamThrowable_][] is a marker interface that extends [_Throwable_][] to
@@ -471,10 +690,26 @@ It adds no class members.
       seekable: bool,
       uri?: string,
       mediatype?: string,
-      base64?: bool
+      base64?: bool,
+      crypto?: array{
+          protocol: string,
+          cipher_name: string,
+          cipher_bits: int,
+          cipher_version: string,
+          alpn_protocol?: string
+      }
   }
   ```
     - An `array` of stream metadata, as if by [`stream_get_meta_data()`][].
+
+    - **Some required keys can be missing.** Consumers might expect every
+      key the type requires to be present. However, PHP omits `timed_out`,
+      `blocked`, and `eof` for `php://temp` and `data:` resources,
+      `wrapper_type` for pipes and sockets, and `wrapper_data` for most
+      streams, so reading one of them can warn "Undefined array key". A
+      consumer can read those keys with `??` and a default; PHPStan then
+      reports the guard as unneeded, since the type marks the keys as
+      required.
 
 - ```
   stat_array: array{
@@ -509,6 +744,10 @@ Notes:
 
 - **Reflection does not invalidate advertisements of readonly or immutable implementations.** The ability of a consumer to use Reflection to mutate an implementation advertised as readonly or immutable does not constitute a failure to comply with Stream-Interop.
 
+- **`(array)` casts and similar means of introspection likewise do not invalidate such advertisements.** An `(array)` cast exposes private and protected properties, including an encapsulated resource, which a consumer can then write to, seek, or close; doing that to an implementation advertised as readonly or immutable does not constitute a failure to comply with Stream-Interop.
+
+- **"Advertised as readonly or immutable" means implementing [_ReadonlyStream_][] or [_ImmutableStream_][].** An implementation does not take on the deeply readonly or immutable requirements by being a PHP `readonly` class, or by describing itself as readonly in its documentation.
+
 - **Reference implementations** are available at <https://github.com/stream-interop/impl>.
 
 ## Q & A
@@ -529,9 +768,11 @@ Please see [README-RESEARCH.md][] for more information.
 
 ### What about filters?
 
-[Stream filters](https://www.php.net/manual/en/function.stream-filter-register.php) are a powerful aspect of stream resources. However, as they operate on resources directly, creating interfaces for them is out-of-scope for Stream-Interop. Further, none of the projects included in the Stream-Interop research implemented filters, making it difficult to rationalize adding filter interfaces.
+[Stream filters](https://www.php.net/manual/en/function.stream-filter-register.php) are a powerful aspect of stream resources. However, as they operate on resources directly, creating interfaces for them is out-of-scope for Stream-Interop. Further, of the projects included in the Stream-Interop research, only hoa/stream offered stream filters, as a wrapper around PHP's own, making it difficult to rationalize adding filter interfaces.
 
 Even so, consumers are free to register filters on the resources they inject into a [_Stream_][]. In addition, implementors are free to create filter mechanisms that intercept the input going into a [_WritableStream_][] (e.g. via its `write()` method) or the output coming from a [_ReadableStream_][] (e.g. via its `read()` method).
+
+A stateful read filter makes repeated idempotent reads differ; see [_StringableStream_][].
 
 ### Why is there no _Factory_ interface?
 

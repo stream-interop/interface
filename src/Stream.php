@@ -24,6 +24,21 @@ namespace StreamInterop\Interface;
  *       [_ResourceStream_][] interface for details on making the encapsulated
  *       resource publicly accessible.
  *
+ *     - **Cloning shares the encapsulated resource.** Consumers might expect
+ *       a cloned stream to be independent of the original. However, PHP
+ *       copies the property that holds the resource, so the original and the
+ *       clone share one resource, with one pointer and one open-or-closed
+ *       state; closing the clone also closes the original. An implementation
+ *       that needs independent clones can copy the resource in `__clone()`.
+ *
+ *     - **Serializing does not preserve the resource.** Consumers might
+ *       expect `unserialize(serialize($stream))` to give an equivalent
+ *       stream. However, PHP serializes a resource as the integer `0`, so
+ *       the unserialized stream has no resource at all. An implementation
+ *       can refuse serialization by throwing from `__serialize()` and
+ *       `__unserialize()`, or can serialize what it needs to reopen the
+ *       resource, such as a file name.
+ *
  * @phpstan-import-type metadata_array from StreamTypeAliases
  */
 interface Stream
@@ -41,6 +56,25 @@ interface Stream
      *
      *     - Implementations MUST NOT allow `$metadata` to be publicly settable,
      *       either as a property or via property hook or method.
+     *
+     * - Notes:
+     *
+     *     - **PHP judges a `mode` by its first character and any `+`.**
+     *       Implementations might treat a resource as readable when its `mode`
+     *       contains an `r`, and as writable when it contains a `w`. However,
+     *       `rw` opens a file read-only, and `wr` opens it write-only. So a
+     *       resource is readable when its `mode` starts with `r` or contains
+     *       `+`, and writable when it starts with `w`, `a`, `x`, or `c`, or
+     *       contains `+`.
+     *
+     *     - **The closed-stream empty array is not a `metadata_array`.**
+     *       Implementors might expect PHPStan to accept the `[]` that a closed
+     *       stream returns. However, `metadata_array` requires most of its
+     *       keys, so a hook declared `@var metadata_array` fails on
+     *       `return []`. An implementation can leave the hook's type to
+     *       `@inheritdoc`, so that PHPStan checks what the hook returns
+     *       against a plain `array`; reads of `$metadata` keep the
+     *       `metadata_array` type.
      *
      * @var metadata_array
      */

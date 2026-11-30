@@ -27,6 +27,20 @@ interface ClosableStream extends Stream
      *
      *     - Implementations MUST throw a [_StreamThrowable_][] on failure.
      *
+     *     - Implementations SHOULD NOT throw when the encapsulated resource is
+     *       already closed.
+     *
+     * - Notes:
+     *
+     *     - **A repeated `close()` can still throw.** Consumers might expect
+     *       closing an already-closed stream to do nothing, as the directive
+     *       advises and most projects in the Stream-Interop research do.
+     *       However, [`fclose()`][] on a closed resource throws a _TypeError_,
+     *       so some implementations treat a repeated `close()` as a failure
+     *       and throw a [_StreamThrowable_][]. A consumer that may close a
+     *       stream twice can check `isClosed()` first, and so can an
+     *       implementation before it calls [`fclose()`][].
+     *
      * @throws StreamThrowable on failure.
      */
     public function close() : void;
