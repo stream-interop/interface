@@ -1,6 +1,6 @@
 # Change Log
 
-## NEXT
+## 1.1.0
 
 Notes from review and from blind implementations, one narrowly scoped SHOULD
 NOT, and an optional `crypto` key in `metadata_array`. No other directive or
